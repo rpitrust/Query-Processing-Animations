@@ -10,10 +10,12 @@ Index:   B+ tree on R(A, B), unclustered (data blocks hold tuples in no order)
 2. Scan the leaf entries from the first one >= (5, 5), following sibling pointers
    to the next leaf, until an entry is past (5, 100): one block read per extra leaf.
 3. For every matching entry, follow its record id to the data block of R and read
-   the tuple to return C: one block read per matching tuple (unclustered index, no
-   buffering).
+   the tuple to return C. The last data block read stays in memory, so if the next
+   matching entry points to the same block it costs no extra I/O.
 
-Cost = height of the tree + extra leaves scanned + number of matching tuples
+Cost = height of the tree + extra leaves scanned + data block reads
+       (data block reads = matching tuples, minus those whose block was already in
+        memory because the previous match was in the same block)
 
 Run:  python3 index_scan.py
 """
@@ -32,6 +34,7 @@ NODE_FILL, LEAF_FILL = "#e3f2fd", "#e8f5e9"
 CURRENT_FILL, VISITED_FILL = "#fff59d", "#ffe0b2"
 SKIP_FILL, STOP_FILL = "#e0e0e0", "#ef9a9a"
 DATA_FILL, DATA_READ = "#cfe2ff", "#7fb2fb"
+IN_MEMORY = "#2e7d32"         # outline of the data block held in memory
 
 # Layout regions (x0, y0, x1, y1)
 TREE = (20, 78, 1180, 362)
@@ -123,9 +126,11 @@ class IndexScanApp(AnimationApp):
         last = start
         while last < len(leaves) - 1 and leaves[last]["keys"][-1] <= END_KEY:
             last += 1
-        matches = sum(1 for k in self.rid if SEARCH_KEY <= k <= END_KEY)
-        return dict(height=height, extra=last - start, matches=matches,
-                    total=height + (last - start) + matches)
+        found = sorted(k for k in self.rid if SEARCH_KEY <= k <= END_KEY)
+        blocks = [self.rid[k][0] for k in found]
+        data = sum(1 for i, b in enumerate(blocks) if i == 0 or b != blocks[i - 1])
+        return dict(height=height, extra=last - start, matches=len(found), data=data,
+                    total=height + (last - start) + data)
 
     def total_cost(self):
         return self.path_reads + self.leaf_reads + self.data_reads
@@ -134,11 +139,13 @@ class IndexScanApp(AnimationApp):
         e = self.exp
         self.cnt_path.config(text=f"Root → leaf: {self.path_reads}")
         self.cnt_leaf.config(text=f"Sibling leaves: {self.leaf_reads}")
-        self.cnt_data.config(text=f"Data block reads: {self.data_reads}")
+        self.cnt_data.config(text=f"Data block reads: {self.data_reads}"
+                                  + (f" ({self.reused} in memory)" if self.reused else ""))
         self.cnt_tot.config(text=f"Total I/O: {self.total_cost()}")
         self.cnt_formula.config(
-            text=f"Expected = tree height + extra leaves + matching tuples\n"
-                 f"= {e['height']} + {e['extra']} + {e['matches']} = {e['total']}")
+            text=f"Expected = tree height + extra leaves + data block reads\n"
+                 f"= {e['height']} + {e['extra']} + ({e['matches']} matches − "
+                 f"{e['matches'] - e['data']} already in memory) = {e['total']}")
         self.canvas.itemconfig(self.result_title,
                                text=f"Output to user: C   ({len(self.results)} tuples)")
 
@@ -147,7 +154,8 @@ class IndexScanApp(AnimationApp):
         c = self.canvas
         c.delete("all")
         n, leaf_cap, fan, tpp = self.params
-        self.path_reads = self.leaf_reads = self.data_reads = 0
+        self.path_reads = self.leaf_reads = self.data_reads = self.reused = 0
+        self.mem_block = None        # the data block currently held in memory
         self.results = []
         self.exp = self.expected()
 
@@ -293,14 +301,28 @@ class IndexScanApp(AnimationApp):
         tx0, ty0, tx1, ty1 = c.coords(page["cells"][si])
         arrow = c.create_line((ex0 + ex1) / 2, ey1, (tx0 + tx1) / 2, ty0, arrow="last",
                               fill=READ_OUTLINE, width=2, dash=(6, 3))
-        self.set_status(f"Leaf entry ({fmt(key)}) points to D{bi + 1}, slot {si + 1}: "
-                        f"read that data block to get C")
-        yield KEY_MS
-        c.itemconfig(page["rect"], outline=READ_OUTLINE, width=3, fill=DATA_READ)
-        c.itemconfig(page["cells"][si], fill=MATCH)
-        self.data_reads += 1
-        self.update_counters()
-        yield READ_MS
+        if bi == self.mem_block:
+            self.set_status(f"Leaf entry ({fmt(key)}) points to D{bi + 1}, slot {si + 1}: "
+                            f"D{bi + 1} is still in memory from the previous match, "
+                            f"so no I/O")
+            yield KEY_MS
+            c.itemconfig(page["cells"][si], fill=MATCH)
+            self.reused += 1
+            self.update_counters()
+            yield READ_MS
+        else:
+            self.set_status(f"Leaf entry ({fmt(key)}) points to D{bi + 1}, slot {si + 1}: "
+                            f"read that data block to get C")
+            yield KEY_MS
+            if self.mem_block is not None:      # the old block leaves memory
+                c.itemconfig(self.data_pages[self.mem_block]["rect"], outline="#555",
+                             width=1)
+            c.itemconfig(page["rect"], outline=READ_OUTLINE, width=3, fill=DATA_READ)
+            c.itemconfig(page["cells"][si], fill=MATCH)
+            self.data_reads += 1
+            self.mem_block = bi
+            self.update_counters()
+            yield READ_MS
         t = self.blocks[bi][si]
         rx0, ry0, rx1, ry1 = RESULT
         yield from self.move_ghost((tx0, ty0, tx1, ty1),
@@ -310,7 +332,8 @@ class IndexScanApp(AnimationApp):
         self.result_list.insert("end", f"C = {t[2]}    (A={t[0]}, B={t[1]}, from D{bi + 1})")
         self.result_list.see("end")
         c.delete(arrow)
-        c.itemconfig(page["rect"], outline="#555", width=1)
+        # keep a green outline on the block while it stays in memory
+        c.itemconfig(page["rect"], outline=IN_MEMORY, width=3)
         c.itemconfig(page["cells"][si], fill="#c8e6c9")
         self.update_counters()
         yield AFTER_IO_MS
