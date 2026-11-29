@@ -28,3 +28,9 @@ python3 pipelined_query_plan.py
 
 - The buffer that collects an operator's output (join results, merged sort output) is kept separate and not counted in M. The hash join's bucket buffers are the exception: they are part of M.
 - The final output (to the user) is not counted as a disk write.
+
+## License and credits
+
+These animations were written by Claude, an AI model made by Anthropic. Anyone may use,
+copy, modify and share them under the [MIT License](LICENSE). They are provided **as is**,
+without any guarantee that they are correct or suitable for any purpose.
