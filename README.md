@@ -8,6 +8,7 @@ You can adjust the relation sizes and memory, change the speed, and pause or sto
 | --- | --- |
 | `block_nested_loop_join.py` | Block nested loop join of R (outer) and S (inner). M−1 blocks of R are joined with all of S, read one block at a time. Cost: B(R) + ⌈B(R)/(M−1)⌉·B(S). |
 | `external_sort.py` | Multi-pass external merge sort. Pass 1 makes sorted runs using M1 blocks. Later passes merge M2 runs at a time until the relation is sorted. Cost: B(R)·(2·passes − 1). |
+| `hash_join.py` | Partitioned (Grace) hash join. Phase 1 hashes R and then S into M−1 buckets on disk, using 1 input buffer and M−1 bucket buffers. Phase 2 reads each bucket R_i into memory as a hash table and looks up each tuple of S_i. Textbook cost: 3·(B(R)+B(S)). The exact count for the data on screen is shown too, including partly filled bucket blocks, skipped empty buckets and buckets too big for memory. |
 | `pipelined_query_plan.py` | Pipelined plan: σ (M=1) → block nested loop join (M=3) → external sort (M=3) → user. Shows the disk cost of each operator and the total. Passing tuples between operators costs no I/O. |
 
 `anim_common.py` holds the shared parts: the controls, speed and pause/stop handling, and block drawing.
@@ -19,10 +20,11 @@ Requires Python 3 with Tkinter (included in standard Python installs).
 ```bash
 python3 block_nested_loop_join.py
 python3 external_sort.py
+python3 hash_join.py
 python3 pipelined_query_plan.py
 ```
 
 ## Conventions
 
-- Memory M counts the input buffers only. The output buffer is kept separate.
+- The buffer that collects an operator's output (join results, merged sort output) is kept separate and not counted in M. The hash join's bucket buffers are the exception: they are part of M.
 - The final output (to the user) is not counted as a disk write.
