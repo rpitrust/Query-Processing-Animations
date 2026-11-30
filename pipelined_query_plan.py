@@ -33,7 +33,7 @@ import string
 import tkinter as tk
 from tkinter import ttk
 
-from anim_common import (AnimationApp, fit_grid, layout_runs, page_ratio, TEXT, CELL,
+from anim_common import (AnimationApp, run_app, fit_grid, layout_runs, page_ratio, TEXT, CELL,
                          CMP, MATCH, READ_OUTLINE)
 
 # Memory given to each operator (blocks)
@@ -714,9 +714,7 @@ class PipelineApp(AnimationApp):
 
 
 def main():
-    root = tk.Tk()
-    PipelineApp(root)
-    root.mainloop()
+    run_app(PipelineApp)
 
 
 if __name__ == "__main__":

@@ -18,7 +18,7 @@ import random
 import tkinter as tk
 from tkinter import ttk
 
-from anim_common import (AnimationApp, fit_grid, page_ratio, TEXT, CELL, CMP, MATCH,
+from anim_common import (AnimationApp, run_app, fit_grid, page_ratio, TEXT, CELL, CMP, MATCH,
                          READ_OUTLINE)
 
 R_FILL, R_MEM, R_DONE = "#cfe2ff", "#7fb2fb", "#e3e3e3"
@@ -271,9 +271,7 @@ class BNLJApp(AnimationApp):
 
 
 def main():
-    root = tk.Tk()
-    BNLJApp(root)
-    root.mainloop()
+    run_app(BNLJApp)
 
 
 if __name__ == "__main__":

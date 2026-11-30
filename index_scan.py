@@ -23,7 +23,7 @@ Run:  python3 index_scan.py
 import random
 import tkinter as tk
 
-from anim_common import (AnimationApp, fit_grid, page_ratio, TEXT, CELL, CMP, MATCH,
+from anim_common import (AnimationApp, run_app, fit_grid, page_ratio, TEXT, CELL, CMP, MATCH,
                          READ_OUTLINE)
 
 A_VALUE, B_LOW, B_HIGH = 5, 5, 100
@@ -424,9 +424,7 @@ class IndexScanApp(AnimationApp):
 
 
 def main():
-    root = tk.Tk()
-    IndexScanApp(root)
-    root.mainloop()
+    run_app(IndexScanApp)
 
 
 if __name__ == "__main__":

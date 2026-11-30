@@ -27,7 +27,7 @@ import math
 import random
 import tkinter as tk
 
-from anim_common import (AnimationApp, fit_grid, layout_runs, page_ratio, TEXT, CELL, CMP, MATCH,
+from anim_common import (AnimationApp, run_app, fit_grid, layout_runs, page_ratio, TEXT, CELL, CMP, MATCH,
                          READ_OUTLINE)
 
 IN_FILL = "#cfe2ff"            # unsorted input relation
@@ -403,9 +403,7 @@ class ExternalSortApp(AnimationApp):
 
 
 def main():
-    root = tk.Tk()
-    ExternalSortApp(root)
-    root.mainloop()
+    run_app(ExternalSortApp)
 
 
 if __name__ == "__main__":

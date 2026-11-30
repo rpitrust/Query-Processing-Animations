@@ -27,7 +27,7 @@ import math
 import random
 import tkinter as tk
 
-from anim_common import (AnimationApp, fit_grid, layout_runs, page_ratio, TEXT, CELL,
+from anim_common import (AnimationApp, run_app, fit_grid, layout_runs, page_ratio, TEXT, CELL,
                          CMP, MATCH, READ_OUTLINE)
 
 R_FILL, S_FILL = "#cfe2ff", "#ffe5cc"
@@ -441,9 +441,7 @@ class HashJoinApp(AnimationApp):
 
 
 def main():
-    root = tk.Tk()
-    HashJoinApp(root)
-    root.mainloop()
+    run_app(HashJoinApp)
 
 
 if __name__ == "__main__":

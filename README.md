@@ -26,6 +26,14 @@ python3 index_scan.py
 python3 pipelined_query_plan.py
 ```
 
+### Making them larger
+
+The picture scales to fit the window, so it can be enlarged for a projector:
+
+- Drag the window corner or use full screen.
+- Use the **Size −** and **Size +** buttons, or ⌘+ / ⌘− (Ctrl on Windows and Linux). ⌘0 returns to the normal size.
+- Start at a larger size with `--scale`, for example `python3 hash_join.py --scale 1.5`.
+
 ## Conventions
 
 - The buffer that collects an operator's output (join results, merged sort output) is kept separate and not counted in M. The hash join's bucket buffers are the exception: they are part of M.

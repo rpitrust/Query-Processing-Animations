@@ -12,7 +12,9 @@ Each animation subclasses AnimationApp and provides:
 """
 
 import math
+import sys
 import tkinter as tk
+import tkinter.font as tkfont
 from tkinter import ttk
 
 TEXT = "#212121"
@@ -24,6 +26,179 @@ COUNTER_BG = "#263238"
 
 FRAME_MS = 25          # one frame of a block moving between disk and memory
 MOVE_FRAMES = 14
+DEFAULT_TEXT_FONT = ("Helvetica", 12)
+
+
+def _flatten(args):
+    out = []
+    for a in args:
+        if isinstance(a, (list, tuple)):
+            out.extend(a)
+        else:
+            out.append(a)
+    return out
+
+
+def scale_font(font, s):
+    """Scale a (family, size, *style) font tuple; negative sizes are pixels."""
+    size = font[1]
+    new = round(size * s) or (1 if size > 0 else -1)
+    return (font[0], new) + tuple(font[2:])
+
+
+class ScaledCanvas(tk.Canvas):
+    """A canvas that is drawn in fixed logical coordinates but shown at any size.
+
+    Animations draw in a logical frame of logical_w x logical_h. The canvas
+    scales that frame to fit its current size (keeping the aspect ratio and
+    centring it). Coordinates passed to create_*, coords() and the fonts and
+    line widths of items are all logical; coords() also returns logical values.
+    Items created while the canvas is enlarged are scaled the same way.
+    """
+
+    def __init__(self, master, logical_w, logical_h, **kw):
+        super().__init__(master, width=logical_w, height=logical_h, **kw)
+        self.lw, self.lh = logical_w, logical_h
+        self.zoom = 1.0
+        self.ox = self.oy = 0.0
+        self._fonts = {}     # item -> logical font
+        self._widths = {}    # item -> logical line width / text wrap width
+        self._windows = {}   # item -> (logical w, logical h, widget, logical font)
+        self.bind("<Configure>", self._on_resize)
+
+    # -- logical <-> screen
+    def _pts(self, values):
+        out = []
+        for i, v in enumerate(values):
+            out.append(v * self.zoom + (self.ox if i % 2 == 0 else self.oy))
+        return out
+
+    def _sized(self, kind, args, kw):
+        kw = dict(kw)
+        if kind == "text":
+            kw["font"] = kw.get("font", DEFAULT_TEXT_FONT)
+        if "font" in kw:
+            font = kw["font"]
+            kw["font"] = scale_font(font, self.zoom)
+        width = kw.get("width", 1 if kind in ("rectangle", "line", "oval",
+                                              "polygon") else None)
+        if width is not None:
+            kw["width"] = width * self.zoom
+        item = getattr(super(), f"create_{kind}")(*self._pts(_flatten(args)), **kw)
+        if "font" in kw:
+            self._fonts[item] = font
+        if width is not None:
+            self._widths[item] = width
+        return item
+
+    def create_rectangle(self, *args, **kw):
+        return self._sized("rectangle", args, kw)
+
+    def create_line(self, *args, **kw):
+        return self._sized("line", args, kw)
+
+    def create_oval(self, *args, **kw):
+        return self._sized("oval", args, kw)
+
+    def create_polygon(self, *args, **kw):
+        return self._sized("polygon", args, kw)
+
+    def create_text(self, *args, **kw):
+        return self._sized("text", args, kw)
+
+    def create_window(self, *args, **kw):
+        kw = dict(kw)
+        lw, lh = kw.get("width"), kw.get("height")
+        widget = kw.get("window")
+        font = None
+        if widget is not None:
+            try:
+                actual = tkfont.Font(font=widget.cget("font")).actual()
+                font = (actual["family"], actual["size"])
+            except tk.TclError:
+                font = None
+        if lw is not None:
+            kw["width"] = lw * self.zoom
+        if lh is not None:
+            kw["height"] = lh * self.zoom
+        if font is not None:
+            widget.configure(font=scale_font(font, self.zoom))
+        item = super().create_window(*self._pts(_flatten(args)), **kw)
+        self._windows[item] = (lw, lh, widget, font)
+        return item
+
+    def coords(self, item, *args):
+        if args:
+            return super().coords(item, *self._pts(_flatten(args)))
+        vals = super().coords(item)
+        return [(v - (self.ox if i % 2 == 0 else self.oy)) / self.zoom
+                for i, v in enumerate(vals)]
+
+    def itemconfigure(self, item, cnf=None, **kw):
+        if not kw:
+            return super().itemconfigure(item, cnf)
+        if "font" not in kw and "width" not in kw:
+            return super().itemconfigure(item, cnf, **kw)
+        kw = dict(kw)
+        ids = (item,) if isinstance(item, int) else self.find_withtag(item)
+        if "font" in kw:
+            for i in ids:
+                self._fonts[i] = kw["font"]
+            kw["font"] = scale_font(kw["font"], self.zoom)
+        if "width" in kw:
+            for i in ids:
+                if i not in self._windows:
+                    self._widths[i] = kw["width"]
+            kw["width"] = kw["width"] * self.zoom
+        return super().itemconfigure(item, cnf, **kw)
+
+    itemconfig = itemconfigure
+
+    def delete(self, *args):
+        # Entries for other deleted items are pruned lazily in set_view().
+        if "all" in args:
+            self._fonts.clear()
+            self._widths.clear()
+            self._windows.clear()
+        super().delete(*args)
+
+    # -- rescaling
+    def _on_resize(self, event):
+        zoom = min(event.width / self.lw, event.height / self.lh)
+        ox = (event.width - self.lw * zoom) / 2
+        oy = (event.height - self.lh * zoom) / 2
+        self.set_view(zoom, ox, oy)
+
+    def set_view(self, zoom, ox, oy):
+        if abs(zoom - self.zoom) < 1e-4 and abs(ox - self.ox) < 0.5 \
+                and abs(oy - self.oy) < 0.5:
+            return
+        if abs(zoom - self.zoom) < 1e-4:      # only re-centred: just move
+            super().move("all", ox - self.ox, oy - self.oy)
+            self.ox, self.oy = ox, oy
+            return
+        r = zoom / self.zoom
+        super().scale("all", self.ox, self.oy, r, r)
+        super().move("all", ox - self.ox, oy - self.oy)
+        self.zoom, self.ox, self.oy = zoom, ox, oy
+        alive = set(super().find_all())
+        for table in (self._fonts, self._widths, self._windows):
+            for item in [i for i in table if i not in alive]:
+                del table[item]
+        for item, font in list(self._fonts.items()):
+            super().itemconfigure(item, font=scale_font(font, zoom))
+        for item, width in list(self._widths.items()):
+            super().itemconfigure(item, width=width * zoom)
+        for item, (lw, lh, widget, font) in list(self._windows.items()):
+            opts = {}
+            if lw is not None:
+                opts["width"] = lw * zoom
+            if lh is not None:
+                opts["height"] = lh * zoom
+            if opts:
+                super().itemconfigure(item, **opts)
+            if font is not None:
+                widget.configure(font=scale_font(font, zoom))
 
 
 def fit_grid(n, region, ratio, gap, max_w=None):
@@ -109,6 +284,8 @@ class AnimationApp:
         self.params = None
         self._specs = []
         self.spinboxes = []
+        self._bar_fonts = []      # (widget, logical font) scaled with the window
+        self._bar_zoom = 1.0
 
         top = ttk.Frame(root, padding=(8, 6))
         top.pack(fill="x")
@@ -117,14 +294,28 @@ class AnimationApp:
         self.newdata_btn.pack(side="left", padx=(10, 0))
 
         self._build_run_bar()
-        self.canvas = tk.Canvas(root, width=self.CANVAS_W, height=self.CANVAS_H,
-                                bg="white", highlightthickness=0)
+        self.canvas = ScaledCanvas(root, self.CANVAS_W, self.CANVAS_H, bg="white",
+                                   highlightthickness=0)
         self.canvas.pack(fill="both", expand=True)
         self.counter_bar = tk.Frame(root, bg=COUNTER_BG, padx=12, pady=8)
         self.counter_bar.pack(fill="x", side="bottom")
         self.build_counters(self.counter_bar)
 
         self.new_data()
+
+        # Window size: the picture always scales to fit the window; these make
+        # the window itself larger or smaller.
+        root.update_idletasks()
+        self._base_size = (root.winfo_reqwidth(), root.winfo_reqheight())
+        root.bind("<Configure>", self._on_root_resize, add="+")
+        for mod in ("Command", "Control"):
+            for key, factor in (("equal", 1.15), ("plus", 1.15), ("minus", 1 / 1.15),
+                                ("0", None)):
+                try:
+                    root.bind(f"<{mod}-{key}>",
+                              lambda e, f=factor: self.resize_window(f))
+                except tk.TclError:
+                    pass
 
     # ------------------------------------------------------------- hooks
     def build_params(self, parent):
@@ -160,10 +351,35 @@ class AnimationApp:
 
     def counter_label(self, parent, big=True, color="white", side="left"):
         font = ("Helvetica", 18, "bold") if big else ("Helvetica", 13)
-        lbl = tk.Label(parent, font=font, fg=color, bg=COUNTER_BG,
-                       justify="right" if side == "right" else "left")
+        lbl = tk.Label(parent, font=scale_font(font, self._bar_zoom), fg=color,
+                       bg=COUNTER_BG, justify="right" if side == "right" else "left")
         lbl.pack(side=side, padx=(0, 28) if side == "left" else 0)
+        self._bar_fonts.append((lbl, font))
         return lbl
+
+    # ------------------------------------------------------------- size
+    def resize_window(self, factor):
+        """Grow or shrink the window by factor (None: back to the normal size)."""
+        root = self.root
+        if factor is None:
+            w, h = self._base_size
+        else:
+            w = min(int(root.winfo_width() * factor), root.winfo_screenwidth())
+            h = min(int(root.winfo_height() * factor), root.winfo_screenheight())
+            w, h = max(w, 400), max(h, 300)
+        root.geometry(f"{w}x{h}")
+
+    def _on_root_resize(self, event):
+        """Scale the fonts of the bottom counter bar and status line with the window."""
+        if event.widget is not self.root:
+            return
+        bw, bh = self._base_size
+        zoom = max(0.6, min(event.width / bw, event.height / bh))
+        if abs(zoom - self._bar_zoom) < 0.02:
+            return
+        self._bar_zoom = zoom
+        for widget, font in self._bar_fonts:
+            widget.configure(font=scale_font(font, zoom))
 
     def _build_run_bar(self):
         bar = ttk.Frame(self.root, padding=(8, 0, 8, 6))
@@ -187,8 +403,15 @@ class AnimationApp:
         self.speed_lbl = ttk.Label(bar, width=7)
         self.speed_lbl.pack(side="left")
         self._show_speed()
+        ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=10)
+        ttk.Button(bar, text="Size −", width=6,
+                   command=lambda: self.resize_window(1 / 1.15)).pack(side="left")
+        ttk.Button(bar, text="Size +", width=6,
+                   command=lambda: self.resize_window(1.15)).pack(side="left", padx=4)
         self.status_lbl = ttk.Label(bar, text="", foreground="#333")
         self.status_lbl.pack(side="left", padx=12)
+        self._bar_fonts.append((self.status_lbl, ("Helvetica", 13)))
+        self.status_lbl.configure(font=("Helvetica", 13))
 
     # ------------------------------------------------------------ speed
     @property
@@ -336,3 +559,21 @@ class AnimationApp:
             if budget >= 10:
                 break
         self.job = self.root.after(int(budget), self.tick)
+
+
+def run_app(app_class):
+    """Start an animation. Optional command-line argument: --scale 1.5"""
+    scale = None
+    args = sys.argv[1:]
+    if "--scale" in args:
+        try:
+            scale = float(args[args.index("--scale") + 1])
+        except (IndexError, ValueError):
+            print("usage: --scale <factor>, for example --scale 1.5")
+    root = tk.Tk()
+    app = app_class(root)
+    if scale and scale > 0:
+        w, h = app._base_size
+        root.geometry(f"{min(int(w * scale), root.winfo_screenwidth())}x"
+                      f"{min(int(h * scale), root.winfo_screenheight())}")
+    root.mainloop()
