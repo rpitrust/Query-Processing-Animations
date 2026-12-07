@@ -27,6 +27,7 @@ COUNTER_BG = "#263238"
 FRAME_MS = 25          # one frame of a block moving between disk and memory
 MOVE_FRAMES = 14
 DEFAULT_TEXT_FONT = ("Helvetica", 12)
+STEP_END = "step-end"  # algorithm() yields this after each presentable step
 
 
 def _flatten(args):
@@ -272,6 +273,7 @@ def layout_runs(region, lengths, ratio, label_w=44, gap=4, run_gap=8, max_w=70):
 
 class AnimationApp:
     TITLE = "Query processing animation"
+    HAS_STEPS = False      # True: algorithm() yields STEP_END and a Step button shows
     CANVAS_W, CANVAS_H = 1200, 600
 
     def __init__(self, root):
@@ -279,6 +281,7 @@ class AnimationApp:
         root.title(self.TITLE)
         self.running = False
         self.paused = False
+        self.step_mode = False
         self.gen = None
         self.job = None
         self.params = None
@@ -389,6 +392,8 @@ class AnimationApp:
                                     state="disabled")
         self.pause_btn.pack(side="left", padx=4)
         ttk.Button(bar, text="■ Stop", command=self.stop).pack(side="left")
+        if self.HAS_STEPS:
+            ttk.Button(bar, text="⏭ Step", command=self.step).pack(side="left", padx=4)
 
         ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=10)
         ttk.Label(bar, text="Speed").pack(side="left")
@@ -497,7 +502,7 @@ class AnimationApp:
             sb.config(state=state)
         self.newdata_btn.config(state=state)
 
-    def start(self):
+    def start(self, step=False):
         self.cancel_job()
         self.running = False
         if self.read_params() != self.params:
@@ -506,6 +511,7 @@ class AnimationApp:
         self.gen = self.algorithm()
         self.running = True
         self.paused = False
+        self.step_mode = step
         self.pause_btn.config(text="⏸ Pause", state="normal")
         self.set_inputs_enabled(False)
         self.tick()
@@ -519,13 +525,27 @@ class AnimationApp:
             self.cancel_job()
             self.set_status("Paused")
         else:
+            self.step_mode = False      # Resume plays continuously again
             self.tick()
+
+    def step(self):
+        """Run until the end of the next step, then pause."""
+        if not self.running:
+            self.start(step=True)
+        elif self.paused:
+            self.step_mode = True
+            self.paused = False
+            self.pause_btn.config(text="⏸ Pause")
+            self.tick()
+        else:
+            self.step_mode = True       # pause when the current step ends
 
     def stop(self):
         if not self.running:
             return
         self.cancel_job()
         self.running = False
+        self.step_mode = False
         self.gen = None
         self.pause_btn.config(text="⏸ Pause", state="disabled")
         self.set_inputs_enabled(True)
@@ -533,8 +553,9 @@ class AnimationApp:
 
     def finish(self):
         self.running = False
+        self.step_mode = False
         self.gen = None
-        self.pause_btn.config(state="disabled")
+        self.pause_btn.config(text="⏸ Pause", state="disabled")
         self.set_inputs_enabled(True)
         self.set_status(self.done_message())
 
@@ -555,6 +576,12 @@ class AnimationApp:
             except StopIteration:
                 self.finish()
                 return
+            if delay == STEP_END:
+                if self.step_mode:
+                    self.paused = True
+                    self.pause_btn.config(text="▶ Resume")
+                    return
+                continue
             budget += delay / self.speed
             if budget >= 10:
                 break
